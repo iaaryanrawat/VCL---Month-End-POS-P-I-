@@ -1,0 +1,64 @@
+WITH nach_base AS (SELECT
+		 nb."AgreementNo" AS "AgreementNo",
+		 COALESCE(COALESCE(nb."Customer Name", dd."Customer Name"), 'Closed but LPC/VAS Due') AS "Customer Name",
+		 nb."Token ID" AS "Token_ID",
+		 COALESCE(nb."Customer_ID", dd."CIF Id") AS "Customer_ID",
+		 COALESCE(nb."Nach_Status", 'Nach Pending') AS "Nach_Status",
+		 
+			CASE
+				 WHEN UPPER(TRIM(COALESCE(nb."Nach_Status", 'Nach Pending')))  = 'NACH PENDING' THEN 'UPI'
+				 ELSE nb."Nach_Source"
+			 END AS "Nach_Source",
+		 
+			/* City Mapping */
+			CASE
+				 WHEN nb."City_Name"  IS NOT NULL THEN nb."City_Name"
+				 ELSE 
+					CASE
+						 WHEN dd."Centre Name."  IN ( 'AGRA- VCLVL'  , 'AGRA'  ) THEN 'AGRA'
+						 WHEN dd."Centre Name."  IN ( 'HYDERABAD'  , 'HYDERABAD-VCLVL'  ) THEN 'HYDERABAD'
+						 WHEN dd."Centre Name."  IN ( 'KANPUR'  , 'KANPUR-VCLVL'  ) THEN 'KANPUR'
+						 WHEN dd."Centre Name."  IN ( 'LUCKNOW'  , 'LUCKNOW-VCLVL'  ) THEN 'LUCKNOW'
+						 WHEN dd."Centre Name."  IN ( 'MUMBAI'  , 'MUMBAI-VCLVL'  ) THEN 'MUMBAI'
+						 WHEN dd."Centre Name."  IN ( 'BANGALORE- VCLVL'  , 'Bangalore'  ) THEN 'BANGALORE'
+						 WHEN dd."Centre Name."  IN ( 'NEW DELHI -VCLVL'  , 'New Delhi-Okhla'  , 'New Delhi'  ) THEN 'NEW DELHI'
+						 WHEN dd."Centre Name."  IN ( 'PUNE'  , 'PUNE-VCLVL'  ) THEN 'PUNE'
+						 WHEN dd."Centre Name."  = 'CHENNAI' THEN 'CHENNAI'
+					 END
+			 END AS "City",
+		 dd."Installment AMOUNT" AS "EMI",
+		 (dd."Excess Interest" + dd."Excess principal") AS "Amount Received",
+		 
+			CASE
+				 WHEN dd."Installment AMOUNT" - (dd."Excess Interest" + dd."Excess principal")  <= 0 THEN 0
+				 ELSE round(dd."Installment AMOUNT" -(dd."Excess Interest" + dd."Excess principal"), 0)
+			 END AS "Amount_LMS",
+		 nb."Nach_Customer_ID" as "Cust_Id"
+FROM  "nach_bdr_app" nb
+LEFT JOIN "Detailed due report" dd ON dd."Loan Number"  = nb."AgreementNo")
+SELECT
+		 b.*,
+		 lcc."Total Dues" AS "Total_Dues",
+		 
+			case
+				 when (lcc."Total Dues" -b."Amount_LMS")  < 0 THEN 0
+				 ELSE lcc."Total Dues" -b."Amount_LMS"
+			 end as "OD Amount",
+		 
+			CASE
+				 WHEN lcc."Total Dues"  > b."Amount_LMS" THEN b."Amount_LMS"
+				 ELSE lcc."Total Dues"
+			 END AS "Final_Nach_Amount",
+		 bdr."Second Installment" as "BDR_EMI",
+		 bdr."Second Installment" -b."EMI" as "EMI Difference",
+		 
+			CASE
+				 WHEN COUNT(b."Customer_ID") OVER(PARTITION BY b."Customer_ID"  )  > 1 THEN 'BULK'
+				 ELSE 'NON BULK'
+			 END AS "Bulk_Flag"
+FROM  nach_base b
+INNER JOIN "LCC_Report_LTD" lcc ON lcc."Loan Number"  = b."AgreementNo"
+	 AND	lcc."Total Dues"  <> 0
+	 AND	lcc."Month"  = '2025-12-31' 
+LEFT JOIN "Business_Done_Report_AllCloud" bdr ON bdr."Loan Number"  = b."AgreementNo"  
+ 

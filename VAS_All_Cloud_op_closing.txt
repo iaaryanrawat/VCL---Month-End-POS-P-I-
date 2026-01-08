@@ -1,0 +1,13 @@
+WITH base AS (SELECT
+		 *,
+		 /* Month label for reporting (e.g., Aug-25) */ DATE_FORMAT("created_on", '%b-%y') AS "MMM_YY",
+		 /* Stable month key for partitioning */ CAST(DATE_FORMAT("created_on", '%Y-%m-01') AS DATE) AS "Month_Key"
+FROM  "tbl_allcloud_vas" 
+WHERE	 "VASTypeId"  = 'BounceCharges') ,
+ranked AS (SELECT
+		 b.*,
+		 ROW_NUMBER() OVER(PARTITION BY b."AgreementNo" , b."Month_Key"  ORDER BY b."created_on" DESC ) AS "Month_Rank"
+FROM  base b)
+SELECT *
+FROM  ranked 
+ 

@@ -1,0 +1,234 @@
+SELECT *
+FROM (/* =========================*/
+/* 1) VAS Report (Sept-Oct)*/
+	SELECT
+			 13 AS "Partner_ID",
+			 'Ckers Finance Private Limited' AS "Partner_Name",
+			 vr."VAS Type" AS "VAS_Type",
+			 vr."Loan Number" AS "Loan_Number",
+			 vr."Loan Date" AS "Loan_Date",
+			 vr."Customer Name" AS "Customer_Name",
+			 CAST(bd."Loan Amount" AS DECIMAL (18, 2)) AS "Loan Amount",
+			 CAST(bd."Loan Amount" AS DECIMAL (18, 2)) AS "Self_Loan_Amount",
+			 0 AS "Partner_Loan_Amount",
+			 
+				CASE
+					 WHEN dd."Interest Rate"  IS NULL THEN NULL
+					 WHEN dd."Interest Rate"  LIKE '%(Y)%' THEN CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))
+					 ELSE NULL
+				 END AS "Interest_Rate",
+			 CAST(14.25 AS DECIMAL (18, 6)) AS "Hurdle_Rate",
+			 dd."No of Installments" AS "Tenure",
+			 
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN 0
+					 WHEN cdc.PartiallyInstallmentNo  IS NOT NULL THEN cdc.PartiallyInstallmentNo
+					 WHEN dd."Date of First Installment"  IS NOT NULL THEN TIMESTAMPDIFF(MONTH, dd."Date of First Installment", CAST('2025-10-05' AS DATE))
+					 ELSE NULL
+				 END AS "Installment_No",
+			 CAST('2025-10-05' AS DATE) AS "Due_Date",
+			 CAST(bd."First Installment" AS DECIMAL (18, 2)) AS "EMI_Amount",
+			 CAST(bd."First Installment" AS DECIMAL (18, 2)) AS "Self_EMI_Amount",
+			 
+				CASE
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN CAST(vr."Received Amount" AS DECIMAL (18, 2))
+					 ELSE CAST(mi2."Month Interest Received" AS DECIMAL (18, 2)) + CAST(mi2."Month Principal Received" AS DECIMAL (18, 2))
+				 END AS "Actual_Received_Amt",
+			 
+				CASE
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN CAST(vr."Received Amount" AS DECIMAL (18, 2))
+					 ELSE CAST(mi2."Month Interest Received" AS DECIMAL (18, 2))
+				 END AS "Interest_Collected",
+			 
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN NULL
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN CAST(0 AS DECIMAL (18, 2))
+					 ELSE CAST(mi2."Month Principal Received" AS DECIMAL (18, 2))
+				 END AS "Principal_Collected",
+			 CAST(0 AS DECIMAL (18, 2)) AS "Access_Charges",
+			 
+				CASE
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN CAST(0 AS DECIMAL (18, 2))
+					 ELSE CAST(bd."First Installment" AS DECIMAL (18, 2)) -(CAST(mi2."Month Interest Received" AS DECIMAL (18, 2)) + CAST(mi2."Month Principal Received" AS DECIMAL (18, 2)))
+				 END AS "Difference",
+			 
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(bd."Loan Amount" AS DECIMAL (18, 2))
+					 ELSE CAST(mi2."Principal Outstanding" AS DECIMAL (18, 2))
+				 END AS "POS_in_Nov",
+			 
+				CASE
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN 0
+					 ELSE NULL
+				 END AS "DPD",
+			 
+				/* Amount_Rcvd_Date for VAS rows: use vr."Received Date" when MI data not present; otherwise mi2."EMI Date" (normalized to yyyy-mm-dd) */
+				CASE
+					 WHEN mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL THEN DATE_FORMAT(STR_TO_DATE(vr."Received Date", '%Y-%m-%d'), '%Y-%m-%d')
+					 ELSE DATE_FORMAT(mi2."EMI Date", '%Y-%m-%d')
+				 END AS "Amount_Rcvd_Date",
+			 0 AS "Partner_EMI_Amount",
+			 
+				/* when VAS_Type is not null, set Principal_Due = Loan Amount */
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(bd."Loan Amount" AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Principal_Due",
+			 
+				/* when VAS_Type is not null, set Self_Principal_Due = Loan Amount */
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(bd."Loan Amount" AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Self_Principal_Due",
+			 0 AS "Partner_Principal_Due",
+			 
+				/* Use ActuallyAmount from tbl_allcloud_vas where Name = 'Loan Pre EMI' for VAS rows */
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(vas.Loan_PreEMI_ActuallyAmount AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Interest_Due",
+			 
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(vas.Loan_PreEMI_ActuallyAmount AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Self_Interest_Due",
+			 0 AS "Partner_Interest_Due",
+			 
+				/* Principal_Outstanding and Self_Principal_Outstanding = POS_in_Oct when VAS_Type is not null */
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN /* POS_in_Oct for VAS rows is bd."Loan Amount" as defined above*/ CAST(bd."Loan Amount" AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Principal_Outstanding",
+			 
+				CASE
+					 WHEN vr."VAS Type"  IS NOT NULL THEN CAST(bd."Loan Amount" AS DECIMAL (18, 2))
+					 ELSE NULL
+				 END AS "Self_Principal_Outstanding",
+			 0 AS "Partner_Principal_Outstanding",
+			 
+				/* VCL_Share and Ckers_Share for VAS rows — rounded to 2 decimals */
+				CASE
+					 WHEN (mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL)
+					 AND	(dd."Interest Rate"  LIKE '%(Y)%'
+					 AND	CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))  <> 0) THEN ROUND((CAST(vr."Received Amount" AS DECIMAL (18, 6)) / CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))) * CAST(14.25 AS DECIMAL (18, 6)), 2)
+					 ELSE NULL
+				 END AS "VCL_Share",
+			 
+				CASE
+					 WHEN (mi2."Month Interest Received"  IS NULL
+					 AND	mi2."Month Principal Received"  IS NULL)
+					 AND	(dd."Interest Rate"  LIKE '%(Y)%'
+					 AND	CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))  <> 0) THEN ROUND(CAST(vr."Received Amount" AS DECIMAL (18, 6)) -((CAST(vr."Received Amount" AS DECIMAL (18, 6)) / CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))) * CAST(14.25 AS DECIMAL (18, 6))), 2)
+					 ELSE NULL
+				 END AS "Ckers_Share"
+	FROM  "Vas Report (Oct - Nov)" vr
+LEFT JOIN tbl_lead_basic_info lbi ON vr."Loan Number"  = lbi.AgreementNo 
+LEFT JOIN Business_Done_Report_AllCloud bd ON vr."Loan Number"  = bd."Loan Number" 
+LEFT JOIN "Detailed due Nov" dd ON vr."Loan Number"  = dd."Loan Number" 
+LEFT JOIN Collection_Data_combined cdc ON vr."Loan Number"  = cdc.AgreementNo
+		 AND	cdc.InstallmentDate  = CAST('2025-11-05' AS DATE) 
+LEFT JOIN "Monthly Interest (Nov)" mi2 ON mi2."Loan Number"  = vr."Loan Number" 
+LEFT JOIN(/* aggregated VAS info: ActuallyAmount specifically for Name = 'Loan Pre EMI' */
+		SELECT
+				 TRIM("AgreementNo") AS AgreementNo,
+				 MAX(CASE
+						 WHEN LOWER(TRIM(Name))  IN ( 'loan pre emi'  , 'pre emi'  ) THEN ActuallyAmount
+					 END) AS Loan_PreEMI_ActuallyAmount
+		FROM  tbl_allcloud_vas 
+		WHERE	 TRIM("AgreementNo")  LIKE 'VCLVL%'
+		GROUP BY  TRIM("AgreementNo") 
+) vas ON trim(vr."Loan Number")  = trim(vas.AgreementNo)  
+	WHERE	 vr."VAS Type"  IN ( 'PreEMI'  , 'LoanPreEMI'  )
+	 AND	vr."Loan Number"  LIKE 'VCLVL%'
+	 AND	vr."Loan Date"  BETWEEN CAST('2025-10-06' AS DATE)  AND  CAST('2025-11-04' AS DATE)
+	UNION
+ /* =========================*/
+/* 2) Monthly Interest (Oct)*/
+	SELECT
+			 13 AS "Partner_ID",
+			 'Ckers Finance Private Limited' AS "Partner_Name",
+			 NULL AS "VAS_Type",
+			 mi."Loan Number" AS "Loan_Number",
+			 bd."Loan_Date" AS "Loan_Date",
+			 lbi.name AS "Customer_Name",
+			 CAST(bd."Loan Amount" AS DECIMAL (18, 2)) AS "Loan Amount",
+			 CAST(bd."Loan Amount" AS DECIMAL (18, 2)) AS "Self_Loan_Amount",
+			 0 AS "Partner_Loan_Amount",
+			 
+				CASE
+					 WHEN dd."Interest Rate"  IS NULL THEN NULL
+					 WHEN dd."Interest Rate"  LIKE '%(Y)%' THEN CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))
+					 ELSE NULL
+				 END AS "Interest_Rate",
+			 CAST(14.25 AS DECIMAL (18, 6)) AS "Hurdle_Rate",
+			 dd."No of Installments" AS "Tenure",
+			 
+				CASE
+					 WHEN cdc.PartiallyInstallmentNo  IS NOT NULL THEN cdc.PartiallyInstallmentNo
+					 WHEN dd."Date of First Installment"  IS NOT NULL THEN TIMESTAMPDIFF(MONTH, dd."Date of First Installment", CAST('2025-11-05' AS DATE))
+					 ELSE NULL
+				 END AS "Installment_No",
+			 CAST('2025-11-05' AS DATE) AS "Due_Date",
+			 CAST(bd."First Installment" AS DECIMAL (18, 2)) AS "EMI_Amount",
+			 CAST(bd."First Installment" AS DECIMAL (18, 2)) AS "Self_EMI_Amount",
+			 (CAST(mi."Month Interest Received" AS DECIMAL (18, 2)) + CAST(mi."Month Principal Received" AS DECIMAL (18, 2))) AS "Actual_Received_Amt",
+			 CAST(mi."Month Interest Received" AS DECIMAL (18, 2)) AS "Interest_Collected",
+			 CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) AS "Principal_Collected",
+			 
+				CASE
+					 WHEN (CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) + CAST(mi."Month Interest Received" AS DECIMAL (18, 2))) - CAST(bd."First Installment" AS DECIMAL (18, 2))  > 0 THEN (CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) + CAST(mi."Month Interest Received" AS DECIMAL (18, 2))) -CAST(bd."First Installment" AS DECIMAL (18, 2))
+					 ELSE 0
+				 END AS "Access_Charges",
+			 (CAST(bd."First Installment" AS DECIMAL (18, 2)) -(CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) + CAST(mi."Month Interest Received" AS DECIMAL (18, 2)))) AS "Difference",
+			 CAST(mi."Principal Outstanding" AS DECIMAL (18, 2)) AS "POS_in_Nov",
+			 csc."No of Days Past Due" AS "DPD",
+			 
+				/* parse source format yyyy-dd-mm into yyyy-mm-dd for output */
+				CASE
+					 WHEN mi."EMI Date"  IS NULL THEN NULL
+					 ELSE DATE_FORMAT(STR_TO_DATE(mi."EMI Date", '%Y-%d-%m'), '%Y-%m-%d')
+				 END AS "Amount_Rcvd_Date",
+			 0 AS "Partner_EMI_Amount",
+			 CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) AS "Principal_Due",
+			 CAST(mi."Month Principal Received" AS DECIMAL (18, 2)) AS "Self_Principal_Due",
+			 0 AS "Partner_Principal_Due",
+			 CAST(mi."Month Interest Received" AS DECIMAL (18, 2)) AS "Interest_Due",
+			 CAST(mi."Month Interest Received" AS DECIMAL (18, 2)) AS "Self_Interest_Due",
+			 0 AS "Partner_Interest_Due",
+			 CAST(mi."Principal Outstanding" AS DECIMAL (18, 2)) AS "Principal_Outstanding",
+			 CAST(mi."Principal Outstanding" AS DECIMAL (18, 2)) AS "Self_Principal_Outstanding",
+			 0 AS "Partner_Principal_Outstanding",
+			 
+				/* VCL_Share for MI block using parsed interest rate — rounded to 2 decimals */
+				CASE
+					 WHEN dd."Interest Rate"  IS NULL THEN NULL
+					 WHEN dd."Interest Rate"  LIKE '%(Y)%'
+					 AND	CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))  = 0 THEN NULL
+					 ELSE ROUND((CAST(mi."Month Interest Received" AS DECIMAL (18, 6)) / CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))) * CAST(14.25 AS DECIMAL (18, 6)), 2)
+				 END AS "VCL_Share",
+			 
+				/* Ckers_Share for MI block — rounded to 2 decimals */
+				CASE
+					 WHEN dd."Interest Rate"  IS NULL THEN ROUND(CAST(mi."Month Interest Received" AS DECIMAL (18, 2)), 2)
+					 WHEN dd."Interest Rate"  LIKE '%(Y)%'
+					 AND	CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))  = 0 THEN ROUND(CAST(mi."Month Interest Received" AS DECIMAL (18, 2)), 2)
+					 ELSE ROUND(CAST(mi."Month Interest Received" AS DECIMAL (18, 6)) -((CAST(mi."Month Interest Received" AS DECIMAL (18, 6)) / CAST(substring_index(substring_index(dd."Interest Rate", '(Y)', 1), ' ', -1) AS DECIMAL (18, 6))) * CAST(14.25 AS DECIMAL (18, 6))), 2)
+				 END AS "Ckers_Share"
+	FROM  "Monthly Interest (Nov)" mi
+LEFT JOIN tbl_lead_basic_info lbi ON mi."Loan Number"  = lbi.AgreementNo 
+LEFT JOIN Business_Done_Report_AllCloud bd ON mi."Loan Number"  = bd."Loan Number" 
+LEFT JOIN "Detailed due Nov" dd ON mi."Loan Number"  = dd."Loan Number" 
+LEFT JOIN Collection_Data_combined cdc ON mi."Loan Number"  = cdc.AgreementNo
+		 AND	cdc.InstallmentDate  = CAST('2025-11-05' AS DATE) 
+LEFT JOIN "CIBIL Submission Report Closing" csc ON mi."Loan Number"  = csc."Curr/New Account No"  
+	WHERE	 mi."Loan Number"  LIKE 'VCLVL%'
+ 
+) t 
+ORDER BY t."Loan_Number" 
